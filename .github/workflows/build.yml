@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "1"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "2"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -41,6 +41,9 @@ jobs:
           edit(f, r'    \{\n        sentinel = "sui_core",.*?\n    \},\n', "")
           edit("modules/registry.lua", r'    \{ id = "filebrowser"[^\n]*\n', "")
           edit("modules/reader/reader.lua", r'    "library_navigation",\n', "")
+          # ZenOS's end screen needs the library parts left out here; use KOReader's pop-up
+          edit("modules/reader/patches/end_book.lua", r'require\("modules/reader/end_book"\)\.show\(self\.ui, plugin\)',
+               'G_reader_settings:saveSetting("end_document_action", "pop-up")\n                    return original(self, ...)')
           edit("main.lua", r'zen_updater\.schedule_wakeup_check\(\)', "-- auto update check off")
           EOF
           find . -name '*.lua' ! -path './spec/*' -print0 | xargs -0 -n1 sh -c 'luajit -bl "$0" >/dev/null'
