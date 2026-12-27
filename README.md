@@ -1,0 +1,1 @@
+# zenosmodified.koplugin
