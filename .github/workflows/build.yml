@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "2"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "3"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,6 +44,8 @@ jobs:
           # ZenOS's end screen needs the library parts left out here; use KOReader's pop-up
           edit("modules/reader/patches/end_book.lua", r'require\("modules/reader/end_book"\)\.show\(self\.ui, plugin\)',
                'G_reader_settings:saveSetting("end_document_action", "pop-up")\n                    return original(self, ...)')
+          # the blocked patches only clash with ZenOS's library, which is left out here
+          edit(f, r'local AUTO_DISABLE_PATCHES = \{.*?\n\}\n', "local AUTO_DISABLE_PATCHES = {}\n")
           edit("main.lua", r'zen_updater\.schedule_wakeup_check\(\)', "-- auto update check off")
           EOF
           find . -name '*.lua' ! -path './spec/*' -print0 | xargs -0 -n1 sh -c 'luajit -bl "$0" >/dev/null'
