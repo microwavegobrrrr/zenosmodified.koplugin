@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "5"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "7"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install -y -qq luajit rsync zip >/dev/null
           git clone -q --depth 1 --branch "$tag" "https://github.com/$UPSTREAM" src
           cd src
-          python3 - "$version" <<'EOF'
+          python3 - "$version" "$GITHUB_REPOSITORY" <<'EOF'
           import pathlib, re, sys
           def edit(path, pattern, new):
               p = pathlib.Path(path)
@@ -75,7 +75,7 @@ jobs:
                           if choice or tab.id == "zen_ui" then
                               local shown, removed = {}, false
                               for _j, item in ipairs(tab) do
-                                  if item.id and hidden[item.id] then removed = true
+                                  if is_enabled() and item.id and hidden[item.id] then removed = true
                                   else shown[#shown + 1] = item end
                               end
                               if removed then
@@ -85,6 +85,20 @@ jobs:
                               end
                               tabs[#tabs + 1] = removed and shown or tab
                               if i == tm.last_index then index = #tabs end
+                          end
+                      end
+                      if is_enabled() then
+                          local rank = {}
+                          for i, id in ipairs(zen_plugin.config.zen_mode_tab_order or {}) do rank[id] = i end
+                          if next(rank) then
+                              local original = {}
+                              for i, tab in ipairs(tabs) do original[tab] = i end
+                              table.sort(tabs, function(a, b)
+                                  local x, y = rank[a.id] or 100 + original[a], rank[b.id] or 100 + original[b]
+                                  return x < y
+                              end)
+                              index = 1
+                              if #tabs > 1 and tabs[1].id == "zen_library_home" then index = 2 end
                           end
                       end
                       tm.tab_item_table, tm.last_index = tabs, index
@@ -97,6 +111,7 @@ jobs:
           edit(i, r'callback = function\(\) plugin:onToggleZenMode\(\) end,\n    \}\)\n',
           """callback = function() plugin:onToggleZenMode() end,
               })
+              local zen_index = #items
               local tab_items = {}
               for _i, tab in ipairs({
                   { "quicksettings", _("ZenOS quick settings"), true },
@@ -133,6 +148,41 @@ jobs:
                   icon_name = "quick_zen",
                   enabled_func = function() return config.features.zen_mode == true end,
                   sub_item_table = tab_items,
+              })
+              table.insert(items, {
+                  text = _("Arrange tabs"),
+                  icon_name = "quick_zen",
+                  keep_menu_open = true,
+                  enabled_func = function() return config.features.zen_mode == true end,
+                  callback = function()
+                      local tabs = {
+                          { "quicksettings", _("ZenOS quick settings") }, { "app_launcher", _("App launcher") },
+                          { "_sui_qs_panel", _("Simple UI quick settings") },
+                          { "navi", _("Contents and bookmarks (in books)") }, { "typeset", _("Typesetting (in books)") },
+                          { "filemanager_settings", _("File browser settings (home)") },
+                          { "setting", _("Device settings") }, { "tools", _("Tools") }, { "search", _("Search") },
+                          { "main", _("Main menu") }, { "zen_ui", _("Zen Settings") },
+                          { "zen_library_home", _("Library / close book") },
+                      }
+                      local rank = {}
+                      for n, id in ipairs(config.zen_mode_tab_order or {}) do rank[id] = n end
+                      local rows = {}
+                      for n, tab in ipairs(tabs) do
+                          rows[#rows + 1] = { id = tab[1], text = tab[2], rank = rank[tab[1]] or 100 + n }
+                      end
+                      table.sort(rows, function(a, b) return a.rank < b.rank end)
+                      require("common/ui/zen_arrange_list").show{
+                          plugin = plugin,
+                          title = _("Arrange tabs"),
+                          item_table = rows,
+                          callback = function()
+                              local order = {}
+                              for _j, row in ipairs(rows) do order[#order + 1] = row.id end
+                              config.zen_mode_tab_order = order
+                              plugin:saveConfig()
+                          end,
+                      }
+                  end,
               })
               table.insert(items, {
                   text = _("KOReader menu items"),
@@ -172,6 +222,13 @@ jobs:
                                               plugin:saveConfig()
                                           end,
                                       })
+              local toggle = items[zen_index]
+              local children = { toggle }
+              while #items > zen_index do
+                  children[#children + 1] = table.remove(items, zen_index + 1)
+              end
+              items[zen_index] = { text = toggle.text, icon_name = toggle.icon_name, sub_item_table = children }
+              toggle.text = _("Enable Zen mode")
                                   end
                               end
                               table.insert(result, { text = names[tab.id], sub_item_table = entries })
@@ -181,7 +238,15 @@ jobs:
                   end,
               })
           """)
-          edit("main.lua", r'zen_updater\.schedule_wakeup_check\(\)', "-- auto update check off")
+          u = "modules/settings/zen_updater.lua"
+          owner, repo = sys.argv[2].split("/")
+          edit(u, r'local GITHUB_OWNER = "[^"]*"', 'local GITHUB_OWNER = "%s"' % owner)
+          edit(u, r'local GITHUB_REPO = "[^"]*"', 'local GITHUB_REPO = "%s"' % repo)
+          edit(u, r'local maj, min, pat = base:match\("[^\n]*"\)\n', 'local maj, min, pat, rev = base:match("^(%d+)%.(%d+)%.?(%d*)%.?(%d*)$")\n')
+          edit(u, r'tonumber\(pat\) or 0, is_pre, pre_num\n', 'tonumber(pat) or 0, is_pre, pre_num, tonumber(rev) or 0\n')
+          edit(u, r'local a1, a2, a3, a_pre, a_pn = parse_semver\(a\)', 'local a1, a2, a3, a_pre, a_pn, a4 = parse_semver(a)')
+          edit(u, r'local b1, b2, b3, b_pre, b_pn = parse_semver\(b\)', 'local b1, b2, b3, b_pre, b_pn, b4 = parse_semver(b)')
+          edit(u, r'if a3 ~= b3 then return a3 > b3 end\n', 'if a3 ~= b3 then return a3 > b3 end\n    if a4 ~= b4 then return a4 > b4 end\n')
           EOF
           find . -name '*.lua' ! -path './spec/*' -print0 | xargs -0 -n1 sh -c 'luajit -bl "$0" >/dev/null'
           ./build.sh
