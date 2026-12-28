@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "3"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "5"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -46,6 +46,141 @@ jobs:
                'G_reader_settings:saveSetting("end_document_action", "pop-up")\n                    return original(self, ...)')
           # the blocked patches only clash with ZenOS's library, which is left out here
           edit(f, r'local AUTO_DISABLE_PATCHES = \{.*?\n\}\n', "local AUTO_DISABLE_PATCHES = {}\n")
+          # let the person choose which tabs Zen mode shows (Zen Settings > Interface)
+          z = "modules/menu/patches/zen_mode.lua"
+          edit(z, r'if is_enabled\(\) then\n            hide_blocked_tabs\(self\)\n        else\n            restore_blocked_tabs\(self\)\n        end',
+               "restore_blocked_tabs(self)")
+          # filter when the menu is drawn, after every plugin has added its tabs
+          edit(z, r'    FileManagerMenu\._zen_mode_patched = true\n',
+          """    local TouchMenu = require("ui/widget/touchmenu")
+              local orig_touch_init = TouchMenu.init
+              TouchMenu.init = function(tm, ...)
+                  local all = tm.tab_item_table
+                  local is_main = false
+                  for _i, tab in ipairs(all or {}) do
+                      if tab.id == "zen_ui" then is_main = true end
+                  end
+                  if is_main then
+                      local choices = zen_plugin.config.zen_mode_tabs or {}
+                      local hidden = zen_plugin.config.zen_hidden_menu_items or {}
+                      local tabs, index = {}, 1
+                      for i, tab in ipairs(all) do
+                          local choice = true
+                          if is_enabled() then
+                              choice = choices[tab.id]
+                              if type(choice) ~= "boolean" then
+                                  choice = keep_ids[tab.id] == true or tab.id == "_sui_qs_panel"
+                              end
+                          end
+                          if choice or tab.id == "zen_ui" then
+                              local shown, removed = {}, false
+                              for _j, item in ipairs(tab) do
+                                  if item.id and hidden[item.id] then removed = true
+                                  else shown[#shown + 1] = item end
+                              end
+                              if removed then
+                                  for k, v in pairs(tab) do
+                                      if type(k) ~= "number" then shown[k] = v end
+                                  end
+                              end
+                              tabs[#tabs + 1] = removed and shown or tab
+                              if i == tm.last_index then index = #tabs end
+                          end
+                      end
+                      tm.tab_item_table, tm.last_index = tabs, index
+                  end
+                  return orig_touch_init(tm, ...)
+              end
+              FileManagerMenu._zen_mode_patched = true
+          """)
+          i = "modules/settings/sections/interface_settings.lua"
+          edit(i, r'callback = function\(\) plugin:onToggleZenMode\(\) end,\n    \}\)\n',
+          """callback = function() plugin:onToggleZenMode() end,
+              })
+              local tab_items = {}
+              for _i, tab in ipairs({
+                  { "quicksettings", _("ZenOS quick settings"), true },
+                  { "_sui_qs_panel", _("Simple UI quick settings"), true },
+                  { "app_launcher", _("App launcher"), true },
+                  { "zen_library_home", _("Library / close book"), true },
+                  { "navi", _("Contents and bookmarks (in books)") },
+                  { "typeset", _("Typesetting (in books)") },
+                  { "filemanager_settings", _("File browser settings (home)") },
+                  { "setting", _("Device settings") },
+                  { "tools", _("Tools") },
+                  { "search", _("Search") },
+                  { "main", _("Main menu") },
+              }) do
+                  local id, label, default = tab[1], tab[2], tab[3] == true
+                  local function shown()
+                      local choice = (config.zen_mode_tabs or {})[id]
+                      if type(choice) == "boolean" then return choice end
+                      return default
+                  end
+                  table.insert(tab_items, {
+                      text = label,
+                      checked_func = shown,
+                      keep_menu_open = true,
+                      callback = function()
+                          config.zen_mode_tabs = config.zen_mode_tabs or {}
+                          config.zen_mode_tabs[id] = not shown()
+                          plugin:saveConfig()
+                      end,
+                  })
+              end
+              table.insert(items, {
+                  text = _("Zen mode tabs"),
+                  icon_name = "quick_zen",
+                  enabled_func = function() return config.features.zen_mode == true end,
+                  sub_item_table = tab_items,
+              })
+              table.insert(items, {
+                  text = _("KOReader menu items"),
+                  icon_name = "quick_zen",
+                  sub_item_table_func = function()
+                      local menu = plugin.ui and plugin.ui.menu
+                      if not menu then return {} end
+                      if not menu.tab_item_table then menu:setUpdateItemTable() end
+                      local names = {
+                          navi = _("Contents and bookmarks"), typeset = _("Typesetting"),
+                          filemanager_settings = _("File browser settings"),
+                          setting = _("Device settings"), tools = _("Tools"),
+                          search = _("Search"), main = _("Main menu"),
+                      }
+                      local result = {}
+                      for _i, tab in ipairs(menu.tab_item_table) do
+                          if names[tab.id] then
+                              local entries = {}
+                              for _j, item in ipairs(tab) do
+                                  local id = item.id
+                                  local label = item.text
+                                  if item.text_func then
+                                      local ok, value = pcall(item.text_func)
+                                      if ok then label = value end
+                                  end
+                                  if id and label then
+                                      table.insert(entries, {
+                                          text = label,
+                                          keep_menu_open = true,
+                                          checked_func = function()
+                                              return not (config.zen_hidden_menu_items or {})[id]
+                                          end,
+                                          callback = function()
+                                              local hidden = config.zen_hidden_menu_items or {}
+                                              hidden[id] = not hidden[id]
+                                              config.zen_hidden_menu_items = hidden
+                                              plugin:saveConfig()
+                                          end,
+                                      })
+                                  end
+                              end
+                              table.insert(result, { text = names[tab.id], sub_item_table = entries })
+                          end
+                      end
+                      return result
+                  end,
+              })
+          """)
           edit("main.lua", r'zen_updater\.schedule_wakeup_check\(\)', "-- auto update check off")
           EOF
           find . -name '*.lua' ! -path './spec/*' -print0 | xargs -0 -n1 sh -c 'luajit -bl "$0" >/dev/null'
