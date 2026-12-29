@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "7"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "8"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
