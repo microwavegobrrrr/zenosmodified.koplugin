@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "8"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "9"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -231,12 +231,16 @@ jobs:
                   end,
               })
               local toggle = items[zen_index]
-              local children = { toggle }
+              local children = {}
               while #items > zen_index do
                   children[#children + 1] = table.remove(items, zen_index + 1)
               end
-              items[zen_index] = { text = toggle.text, icon_name = toggle.icon_name, sub_item_table = children }
-              toggle.text = _("Enable Zen mode")
+              -- switch on the row itself, tap elsewhere to open (like Status bar)
+              items[zen_index] = {
+                  text = toggle.text, icon_name = toggle.icon_name, sub_item_table = children,
+                  checked_func = toggle.checked_func, enabled_func = toggle.enabled_func,
+                  checkmark_callback = toggle.callback,
+              }
           """)
           u = "modules/settings/zen_updater.lua"
           owner, repo = sys.argv[2].split("/")
