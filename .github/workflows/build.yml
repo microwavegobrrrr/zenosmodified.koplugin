@@ -222,13 +222,6 @@ jobs:
                                               plugin:saveConfig()
                                           end,
                                       })
-              local toggle = items[zen_index]
-              local children = { toggle }
-              while #items > zen_index do
-                  children[#children + 1] = table.remove(items, zen_index + 1)
-              end
-              items[zen_index] = { text = toggle.text, icon_name = toggle.icon_name, sub_item_table = children }
-              toggle.text = _("Enable Zen mode")
                                   end
                               end
                               table.insert(result, { text = names[tab.id], sub_item_table = entries })
@@ -237,6 +230,13 @@ jobs:
                       return result
                   end,
               })
+              local toggle = items[zen_index]
+              local children = { toggle }
+              while #items > zen_index do
+                  children[#children + 1] = table.remove(items, zen_index + 1)
+              end
+              items[zen_index] = { text = toggle.text, icon_name = toggle.icon_name, sub_item_table = children }
+              toggle.text = _("Enable Zen mode")
           """)
           u = "modules/settings/zen_updater.lua"
           owner, repo = sys.argv[2].split("/")
