@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "9"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "10"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -112,45 +112,8 @@ jobs:
           """callback = function() plugin:onToggleZenMode() end,
               })
               local zen_index = #items
-              local tab_items = {}
-              for _i, tab in ipairs({
-                  { "quicksettings", _("ZenOS quick settings"), true },
-                  { "_sui_qs_panel", _("Simple UI quick settings"), true },
-                  { "app_launcher", _("App launcher"), true },
-                  { "zen_library_home", _("Library / close book"), true },
-                  { "navi", _("Contents and bookmarks (in books)") },
-                  { "typeset", _("Typesetting (in books)") },
-                  { "filemanager_settings", _("File browser settings (home)") },
-                  { "setting", _("Device settings") },
-                  { "tools", _("Tools") },
-                  { "search", _("Search") },
-                  { "main", _("Main menu") },
-              }) do
-                  local id, label, default = tab[1], tab[2], tab[3] == true
-                  local function shown()
-                      local choice = (config.zen_mode_tabs or {})[id]
-                      if type(choice) == "boolean" then return choice end
-                      return default
-                  end
-                  table.insert(tab_items, {
-                      text = label,
-                      checked_func = shown,
-                      keep_menu_open = true,
-                      callback = function()
-                          config.zen_mode_tabs = config.zen_mode_tabs or {}
-                          config.zen_mode_tabs[id] = not shown()
-                          plugin:saveConfig()
-                      end,
-                  })
-              end
               table.insert(items, {
-                  text = _("Zen mode tabs"),
-                  icon_name = "quick_zen",
-                  enabled_func = function() return config.features.zen_mode == true end,
-                  sub_item_table = tab_items,
-              })
-              table.insert(items, {
-                  text = _("Arrange tabs"),
+                  text = _("Tabs"),
                   icon_name = "quick_zen",
                   keep_menu_open = true,
                   enabled_func = function() return config.features.zen_mode == true end,
@@ -168,12 +131,29 @@ jobs:
                       for n, id in ipairs(config.zen_mode_tab_order or {}) do rank[id] = n end
                       local rows = {}
                       for n, tab in ipairs(tabs) do
-                          rows[#rows + 1] = { id = tab[1], text = tab[2], rank = rank[tab[1]] or 100 + n }
+                          local id = tab[1]
+                          local row = { id = id, text = tab[2], rank = rank[id] or 100 + n }
+                          -- Zen Settings has no switch, so you cannot lock yourself out
+                          if id ~= "zen_ui" then
+                              local default = id == "quicksettings" or id == "app_launcher"
+                                  or id == "_sui_qs_panel" or id == "zen_library_home"
+                              row.checked_func = function()
+                                  local choice = (config.zen_mode_tabs or {})[id]
+                                  if type(choice) == "boolean" then return choice end
+                                  return default
+                              end
+                              row.callback = function()
+                                  config.zen_mode_tabs = config.zen_mode_tabs or {}
+                                  config.zen_mode_tabs[id] = not row.checked_func()
+                                  plugin:saveConfig()
+                              end
+                          end
+                          rows[#rows + 1] = row
                       end
                       table.sort(rows, function(a, b) return a.rank < b.rank end)
                       require("common/ui/zen_arrange_list").show{
                           plugin = plugin,
-                          title = _("Arrange tabs"),
+                          title = _("Tabs"),
                           item_table = rows,
                           callback = function()
                               local order = {}
@@ -242,6 +222,8 @@ jobs:
                   checkmark_callback = toggle.callback,
               }
           """)
+          # keep Simple UI's bottom bar from covering ZenOS's reorder lists
+          edit("common/ui/zen_arrange_list.lua", r'covers_fullscreen = true,', "covers_fullscreen = true,\n        _navbar_skip_inject = true,")
           u = "modules/settings/zen_updater.lua"
           owner, repo = sys.argv[2].split("/")
           edit(u, r'local GITHUB_OWNER = "[^"]*"', 'local GITHUB_OWNER = "%s"' % owner)
