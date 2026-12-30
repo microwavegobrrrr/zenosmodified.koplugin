@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   UPSTREAM: xZenLabs/zen-os
-  PATCH_REV: "10"  # raise by 1 whenever you change the edits below
+  PATCH_REV: "12"  # raise by 1 whenever you change the edits below
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,11 +39,37 @@ jobs:
           edit("_meta.lua", r'\bversion\s*=\s*"[^"]*"', 'version = "%s"' % sys.argv[1])
           f = "modules/filebrowser/patches/incompatible_plugins_check.lua"
           edit(f, r'    \{\n        sentinel = "sui_core",.*?\n    \},\n', "")
-          edit("modules/registry.lua", r'    \{ id = "filebrowser"[^\n]*\n', "")
+          pathlib.Path("modules/registry.lua").write_text("""-- choices come from the UI Manager plugin; removing that plugin restores the defaults
+          local plugins = debug.getinfo(1, "S").source:match("^@(.*)zenos%.koplugin/")
+          local managed = plugins and io.open(plugins .. "uimanager.koplugin/_meta.lua")
+          if managed then managed:close() end
+          local function get(key, default)
+              local v = managed and G_reader_settings:readSetting(key)
+              if v == nil or v == false and not managed then return default end
+              return v
+          end
+          _G.__UIM_HOME = get("uim_home", "simpleui")
+          _G.__UIM_STYLE = get("uim_popup_style", true)
+          local list = {}
+          if _G.__UIM_HOME == "zenos" then list[#list + 1] = { id = "filebrowser", file = "modules/filebrowser/filebrowser" } end
+          list[#list + 1] = { id = "menu", file = "modules/menu/menu" }
+          if get("uim_reader", true) then list[#list + 1] = { id = "reader", file = "modules/reader/reader" } end
+          list[#list + 1] = { id = "global", file = "modules/global/global" }
+          return list
+          """)
+          p = pathlib.Path("modules/reader/reader.lua")
           edit("modules/reader/reader.lua", r'    "library_navigation",\n', "")
+          text, n = re.subn(r'(local READER_FEATURES = \{.*?\n\}\n)', lambda m: m.group(1) + 'if _G.__UIM_HOME == "zenos" then table.insert(READER_FEATURES, "library_navigation") end\n', p.read_text(), flags=re.S)
+          if n != 1: sys.exit("Upstream changed: reader feature list")
+          p.write_text(text)
+          edit("modules/global/global.lua", r'    local module_name = PATCH_MODULES\[feature\]\n',
+               """    local module_name = PATCH_MODULES[feature]
+              if _G.__UIM_STYLE == false and ({ unified_title_style = true, button_feedback = true,
+                      rounded_scrollbars = true, raw_rounded_fill = true, menu_font = true })[feature] then return nil end
+          """)
           # ZenOS's end screen needs the library parts left out here; use KOReader's pop-up
           edit("modules/reader/patches/end_book.lua", r'require\("modules/reader/end_book"\)\.show\(self\.ui, plugin\)',
-               'G_reader_settings:saveSetting("end_document_action", "pop-up")\n                    return original(self, ...)')
+               'if _G.__UIM_HOME == "zenos" then require("modules/reader/end_book").show(self.ui, plugin) else\n                    G_reader_settings:saveSetting("end_document_action", "pop-up")\n                    return original(self, ...) end')
           # the blocked patches only clash with ZenOS's library, which is left out here
           edit(f, r'local AUTO_DISABLE_PATCHES = \{.*?\n\}\n', "local AUTO_DISABLE_PATCHES = {}\n")
           # let the person choose which tabs Zen mode shows (Zen Settings > Interface)
@@ -111,7 +137,13 @@ jobs:
           edit(i, r'callback = function\(\) plugin:onToggleZenMode\(\) end,\n    \}\)\n',
           """callback = function() plugin:onToggleZenMode() end,
               })
+              if plugin.ui and plugin.ui.uimanager then
+                  table.insert(items, { text = _("UI Manager"), icon_name = "quick_zen",
+                      sub_item_table_func = function() return plugin.ui.uimanager:items() end })
+              end
               local zen_index = #items
+              if items[zen_index].text == _("UI Manager") then zen_index = zen_index - 1 end
+              local manager_row = plugin.ui and plugin.ui.uimanager and table.remove(items)
               table.insert(items, {
                   text = _("Tabs"),
                   icon_name = "quick_zen",
@@ -221,9 +253,12 @@ jobs:
                   checked_func = toggle.checked_func, enabled_func = toggle.enabled_func,
                   checkmark_callback = toggle.callback,
               }
+              if manager_row then items[#items + 1] = manager_row end
           """)
           # keep Simple UI's bottom bar from covering ZenOS's reorder lists
           edit("common/ui/zen_arrange_list.lua", r'covers_fullscreen = true,', "covers_fullscreen = true,\n        _navbar_skip_inject = true,")
+          # ZenOS blocks Visual Overhaul Suite and then skips loading itself; allow it
+          edit("modules/filebrowser/patches/incompatible_plugins_check.lua", r'    \{\n        sentinel = "modules/vos",.*?\n    \},\n', "")
           u = "modules/settings/zen_updater.lua"
           owner, repo = sys.argv[2].split("/")
           edit(u, r'local GITHUB_OWNER = "[^"]*"', 'local GITHUB_OWNER = "%s"' % owner)
